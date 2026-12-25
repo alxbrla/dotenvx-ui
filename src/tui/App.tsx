@@ -1,21 +1,20 @@
 import clipboard from "clipboardy";
 import { Box, Text, useApp, useInput, useStdin } from "ink";
 import type React from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   decryptAllValues,
   decryptFile,
   decryptValue,
   encryptFile,
-  encryptKey,
   isEncryptedValue,
 } from "../core/dotenvx.js";
+import { addKey, readEnvFile, removeKey } from "../core/parser/index.js";
 import {
-  addKey,
-  readEnvFile,
-  removeKey,
-  updateKey,
-} from "../core/parser/index.js";
+  addEncryptedKey,
+  belongsToEncryptedFile,
+  saveKey,
+} from "../core/saveKey.js";
 import type { EnvFile, EnvKey } from "../core/types.js";
 import { DiffView } from "./DiffView.js";
 import { FileList } from "./FileList.js";
@@ -73,9 +72,25 @@ export function App({ files }: Props) {
     setKeys(loadKeys(files[idx]!));
   }
 
+  const flashTimer = useRef<NodeJS.Timeout | undefined>(undefined);
+
   function flash(msg: string, ms = 1500) {
     setStatusMsg(msg);
-    setTimeout(() => setStatusMsg(undefined), ms);
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setStatusMsg(undefined), ms);
+  }
+
+  function attempt(change: () => void, successMsg: string): boolean {
+    try {
+      change();
+      flash(successMsg);
+      return true;
+    } catch (err) {
+      flash(`Error: ${err instanceof Error ? err.message : String(err)}`, 5000);
+      return false;
+    } finally {
+      refreshKeys();
+    }
   }
 
   useInput(
@@ -229,19 +244,17 @@ export function App({ files }: Props) {
             label={`Edit ${editing.key}`}
             initialValue={editing.value}
             onSubmit={(val) => {
-              if (editing.encrypted) {
-                encryptKey(selectedFile.path, editing.key, val);
-              } else {
-                updateKey(selectedFile.path, editing.key, val);
-              }
+              const saved = attempt(
+                () => saveKey(selectedFile.path, editing.key, val, false),
+                `Saved ${editing.key}`,
+              );
+              if (!saved) return;
               setRevealed((prev) => {
                 const next = new Map(prev);
                 next.delete(editing.key);
                 return next;
               });
-              refreshKeys();
               setMode({ type: "normal" });
-              flash(`Saved ${editing.key}`);
             }}
             onCancel={() => setMode({ type: "normal" })}
           />
@@ -302,15 +315,16 @@ export function App({ files }: Props) {
             key="add-value"
             label={`Value for ${keyName}`}
             onSubmit={(val) => {
-              if (selectedFile.encrypted) {
+              if (belongsToEncryptedFile(keys)) {
                 setMode({ type: "confirm-add-encrypt", keyName, value: val });
-              } else {
-                addKey(selectedFile.path, keyName, val);
-                refreshKeys();
-                setKeyIndex(keys.length);
-                setMode({ type: "normal" });
-                flash(`Added ${keyName}`);
+                return;
               }
+              const added = attempt(
+                () => addKey(selectedFile.path, keyName, val),
+                `Added ${keyName}`,
+              );
+              if (added) setKeyIndex(keys.length);
+              setMode({ type: "normal" });
             }}
             onCancel={() => setMode({ type: "normal" })}
           />
@@ -322,12 +336,13 @@ export function App({ files }: Props) {
   if (mode.type === "confirm-add-encrypt") {
     const { keyName, value: newVal } = mode;
     const commit = (encrypt: boolean) => {
-      addKey(selectedFile.path, keyName, newVal);
-      if (encrypt) encryptKey(selectedFile.path, keyName, newVal);
-      refreshKeys();
-      setKeyIndex(keys.length);
+      const add = encrypt ? addEncryptedKey : addKey;
+      const added = attempt(
+        () => add(selectedFile.path, keyName, newVal),
+        `Added ${keyName}${encrypt ? " (encrypted)" : ""}`,
+      );
+      if (added) setKeyIndex(keys.length);
       setMode({ type: "normal" });
-      flash(`Added ${keyName}${encrypt ? " (encrypted)" : ""}`);
     };
     return (
       <Layout
@@ -373,11 +388,12 @@ export function App({ files }: Props) {
           <ConfirmDelete
             keyName={k.key}
             onConfirm={() => {
-              removeKey(selectedFile.path, k.key);
-              refreshKeys();
-              setKeyIndex(Math.max(0, keyIndex - 1));
+              const deleted = attempt(
+                () => removeKey(selectedFile.path, k.key),
+                `Deleted ${k.key}`,
+              );
+              if (deleted) setKeyIndex(Math.max(0, keyIndex - 1));
               setMode({ type: "normal" });
-              flash(`Deleted ${k.key}`);
             }}
             onCancel={() => setMode({ type: "normal" })}
           />
@@ -387,7 +403,7 @@ export function App({ files }: Props) {
   }
 
   if (mode.type === "confirm-encrypt") {
-    const isEncrypted = selectedFile.encrypted;
+    const isEncrypted = keys.some((k) => k.encrypted);
     return (
       <Layout
         files={files}
@@ -406,20 +422,11 @@ export function App({ files }: Props) {
             decrypt={isEncrypted}
             fileName={selectedFile.relativePath}
             onConfirm={() => {
-              try {
-                if (isEncrypted) {
-                  decryptFile(selectedFile.path);
-                  flash(`Decrypted ${selectedFile.relativePath}`);
-                } else {
-                  encryptFile(selectedFile.path);
-                  flash(`Encrypted ${selectedFile.relativePath}`);
-                }
-              } catch (err) {
-                flash(
-                  `Error: ${err instanceof Error ? err.message : String(err)}`,
-                );
-              }
-              refreshKeys();
+              const convert = isEncrypted ? decryptFile : encryptFile;
+              attempt(
+                () => convert(selectedFile.path),
+                `${isEncrypted ? "Decrypted" : "Encrypted"} ${selectedFile.relativePath}`,
+              );
               setRevealed(new Map());
               setMode({ type: "normal" });
             }}

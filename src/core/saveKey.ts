@@ -1,4 +1,4 @@
-import { encryptKeyOrThrow } from "./dotenvx.js";
+import { encryptKey, isPublicKeyName } from "./dotenvx.js";
 import { addKey, readEnvFile, updateKey } from "./parser/index.js";
 import type { EnvKey } from "./types.js";
 
@@ -14,21 +14,23 @@ export function saveKey(
     ? belongsToEncryptedFile(keys) && !isPublicKeyName(key)
     : matches.some((k) => k.encrypted);
 
-  if (!mustEncrypt) {
-    if (isNew) addKey(filePath, key, value);
-    else updateKey(filePath, key, value);
-    return;
-  }
-  if (isNew && matches.length > 0) {
+  if (mustEncrypt && isNew) addEncryptedKey(filePath, key, value);
+  else if (mustEncrypt) encryptKey(filePath, key, value);
+  else if (isNew) addKey(filePath, key, value);
+  else updateKey(filePath, key, value);
+}
+
+export function addEncryptedKey(
+  filePath: string,
+  key: string,
+  value: string,
+): void {
+  if (readEnvFile(filePath).some((k) => k.key === key)) {
     throw new Error(`Key "${key}" already exists in ${filePath}`);
   }
-  encryptKeyOrThrow(filePath, key, value);
+  encryptKey(filePath, key, value);
 }
 
-function belongsToEncryptedFile(keys: EnvKey[]): boolean {
+export function belongsToEncryptedFile(keys: EnvKey[]): boolean {
   return keys.some((k) => k.encrypted || isPublicKeyName(k.key));
-}
-
-function isPublicKeyName(key: string): boolean {
-  return key.startsWith("DOTENV_PUBLIC_KEY");
 }

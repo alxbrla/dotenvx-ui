@@ -46,6 +46,8 @@ export function parseValue(
     };
   }
 
+  if (/^\s+#/.test(rawValue)) return { value: "", extraLines: [] };
+
   // Unquoted — strip inline comment
   const commentIdx = trimmed.indexOf(" #");
   const bare = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;

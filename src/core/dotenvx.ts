@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 // biome-ignore lint/suspicious/noExplicitAny: dotenvx has no usable type declarations
 const dotenvx: any = createRequire(import.meta.url)("@dotenvx/dotenvx");
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isEncryptedValue, readEnvFile, updateKey } from "./parser/index.js";
 import type { EnvFile, EnvKey } from "./types.js";
@@ -77,24 +77,31 @@ export function decryptAllValues(envFilePath: string): Record<string, string> {
   );
 }
 
+export function isPublicKeyName(key: string): boolean {
+  return key.startsWith("DOTENV_PUBLIC_KEY");
+}
+
+function isDotenvxInternalKey(key: string): boolean {
+  return isPublicKeyName(key) || key.startsWith("DOTENV_PRIVATE_KEY");
+}
+
 // Encrypts every plain-text key in the file using dotenvx set().
 // dotenvx generates a keypair automatically on first encrypt and writes
 // the private key to .env.keys next to the file.
-const DOTENVX_INTERNAL_KEYS = new Set([
-  "DOTENV_PUBLIC_KEY",
-  "DOTENV_PRIVATE_KEY",
-]);
-
 export function encryptFile(envFilePath: string): void {
-  const keys = readEnvFile(envFilePath);
-  for (const k of keys) {
-    if (!isEncryptedValue(k.value) && !DOTENVX_INTERNAL_KEYS.has(k.key)) {
-      dotenvx.set(k.key, k.value, {
-        path: envFilePath,
-        encrypt: true,
-        logLevel: "error",
-      });
+  const plainKeys = keysToEncrypt(envFilePath);
+  for (const k of plainKeys) assertValidKeyName(k.key);
+
+  const original = readFileSync(envFilePath, "utf8");
+  try {
+    for (const k of plainKeys) setEncrypted(envFilePath, k.key, k.value);
+    const stillPlain = keysToEncrypt(envFilePath).find((k) => k.value !== "");
+    if (stillPlain) throw new Error(`Could not encrypt ${stillPlain.key}`);
+  } catch (err) {
+    if (readFileSync(envFilePath, "utf8") !== original) {
+      writeFileSync(envFilePath, original);
     }
+    throw err;
   }
 }
 
@@ -104,24 +111,11 @@ export function encryptKey(
   keyName: string,
   plainValue: string,
 ): void {
-  setEncrypted(envFilePath, keyName, plainValue);
-}
-
-export function encryptKeyOrThrow(
-  envFilePath: string,
-  keyName: string,
-  plainValue: string,
-): void {
-  if (!/^[\w.-]+$/.test(keyName)) {
-    throw new Error("Invalid key name");
-  }
+  assertValidKeyName(keyName);
   if (!hasExistingKeypair(envFilePath)) {
     throw new Error(`No public key found to encrypt ${keyName}`);
   }
-  const error = setEncrypted(envFilePath, keyName, plainValue);
-  if (error) {
-    throw new Error(`Could not encrypt ${keyName}: ${error.message}`);
-  }
+  setEncrypted(envFilePath, keyName, plainValue);
 }
 
 // Decrypts every encrypted key in the file back to plain text.
@@ -141,17 +135,32 @@ export function decryptFile(envFilePath: string): void {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+function keysToEncrypt(envFilePath: string): EnvKey[] {
+  return readEnvFile(envFilePath).filter(
+    (k) => !k.encrypted && !isDotenvxInternalKey(k.key),
+  );
+}
+
+function assertValidKeyName(keyName: string): void {
+  if (!/^[\w.-]+$/.test(keyName)) {
+    throw new Error(`Invalid key name "${keyName}"`);
+  }
+}
+
 function setEncrypted(
   envFilePath: string,
   keyName: string,
   plainValue: string,
-): Error | undefined {
+): void {
   const { processedEnvs } = dotenvx.set(keyName, plainValue, {
     path: envFilePath,
     encrypt: true,
     logLevel: "error",
   }) as { processedEnvs: Array<{ error?: Error }> };
-  return processedEnvs.find((env) => env.error)?.error;
+  const error = processedEnvs.find((env) => env.error)?.error;
+  if (error) {
+    throw new Error(`Could not encrypt ${keyName}: ${error.message}`);
+  }
 }
 
 function hasExistingKeypair(envFilePath: string): boolean {
