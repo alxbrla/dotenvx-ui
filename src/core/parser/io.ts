@@ -4,6 +4,7 @@ import {
   chmodSync,
   constants,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -67,15 +68,16 @@ export function assertValidKeyName(key: string): void {
 }
 
 function atomicWrite(filePath: string, content: string): void {
+  const target = realpathSync(filePath);
   const tmp = join(
-    dirname(filePath),
+    dirname(target),
     `.dotenvx-ui-tmp-${randomBytes(6).toString("hex")}`,
   );
   try {
-    accessSync(filePath, constants.W_OK);
+    accessSync(target, constants.W_OK);
     writeFileSync(tmp, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    chmodSync(tmp, statSync(filePath).mode & 0o777);
-    renameSync(tmp, filePath);
+    chmodSync(tmp, statSync(target).mode & 0o777);
+    renameSync(tmp, target);
   } catch (err) {
     rmSync(tmp, { force: true });
     throw new Error(`Failed to write ${filePath}: ${(err as Error).message}`);

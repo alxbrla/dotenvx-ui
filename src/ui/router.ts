@@ -17,9 +17,7 @@ export function createRouter(cwd: string): Router {
     resolvesToProjectEnvFile(root, path);
 
   const scanWithKeys = (): EnvFile[] =>
-    scan(cwd)
-      .filter((f) => isProjectEnvFile(f.path))
-      .map((f) => ({ ...f, keys: readEnvFile(f.path) }));
+    scan(cwd).map((f) => ({ ...f, keys: readEnvFile(f.path) }));
 
   let files: EnvFile[] = scanWithKeys();
   const decryptCache = new Map<string, Record<string, string>>();

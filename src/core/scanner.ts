@@ -86,7 +86,9 @@ export function parseEnvironmentFromFilename(filename: string): string {
 
 export function scan(cwd: string): EnvFile[] {
   const root = detectRoot(cwd);
-  const paths = scanForEnvFiles(root);
+  const paths = scanForEnvFiles(root).filter((path) =>
+    resolvesToProjectEnvFile(root, path),
+  );
 
   return paths.map((filePath) => {
     const rel = relative(root, filePath);

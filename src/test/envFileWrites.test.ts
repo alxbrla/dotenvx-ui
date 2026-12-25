@@ -4,8 +4,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,5 +50,18 @@ for (const [name, change] of Object.entries(changes)) {
     assert.equal(readFileSync(file, "utf8"), "FOO=bar\n");
     assert.equal(statSync(file).mode & 0o777, 0o400);
     assert.deepEqual(readdirSync(dir), [".env"]);
+  });
+}
+
+for (const [name, change] of Object.entries(changes)) {
+  test(`${name} a key through a symlink writes to its target`, () => {
+    const link = join(dir, ".env.link");
+    const target = file;
+    symlinkSync(".env", link);
+    file = link;
+    change();
+    assert.equal(readlinkSync(link), ".env");
+    assert.notEqual(readFileSync(target, "utf8"), "FOO=bar\n");
+    assert.deepEqual(readdirSync(dir).sort(), [".env", ".env.link"]);
   });
 }
