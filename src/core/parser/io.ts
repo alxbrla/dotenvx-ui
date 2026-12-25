@@ -1,5 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import type { EnvKey } from "../types.js";
 import { isEncryptedValue, parseValue, serializeKeyValue } from "./values.js";
@@ -162,12 +171,12 @@ function atomicWrite(filePath: string, content: string): void {
     `.dotenvx-ui-tmp-${randomBytes(6).toString("hex")}`,
   );
   try {
-    writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
+    accessSync(filePath, constants.W_OK);
+    writeFileSync(tmp, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    chmodSync(tmp, statSync(filePath).mode & 0o777);
     renameSync(tmp, filePath);
   } catch (err) {
-    try {
-      writeFileSync(tmp, "");
-    } catch {}
+    rmSync(tmp, { force: true });
     throw new Error(`Failed to write ${filePath}: ${(err as Error).message}`);
   }
 }
