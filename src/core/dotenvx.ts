@@ -6,10 +6,10 @@ import { createRequire } from "node:module";
 // biome-ignore lint/suspicious/noExplicitAny: dotenvx has no usable type declarations
 const dotenvx: any = createRequire(import.meta.url)("@dotenvx/dotenvx");
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isEncryptedValue, readEnvFile, updateKey } from "./parser/index.js";
-import type { EnvFile } from "./types.js";
+import type { EnvFile, EnvKey } from "./types.js";
 
 export { isEncryptedValue };
 
@@ -44,26 +44,12 @@ export function getPublicKey(envFile: EnvFile): string | null {
   }
 }
 
-// Decrypt a single encrypted value. Finds which key holds this value in the
-// file, then asks dotenvx to decrypt it by key name.
 export function decryptValue(
   encryptedValue: string,
   envFilePath: string,
 ): string | null {
   if (!isEncryptedValue(encryptedValue)) return encryptedValue;
-
-  const keyName = findKeyForValue(encryptedValue, envFilePath);
-  if (!keyName) return null;
-
-  const keysFile = findKeysFile(envFilePath);
-  return silenced(() => {
-    const result = dotenvx.get(keyName, {
-      path: envFilePath,
-      ...(keysFile ? { envKeysFile: keysFile } : {}),
-      logLevel: "error",
-    }) as string | undefined;
-    return result ?? null;
-  });
+  return decryptLiterally([encryptedValue], envFilePath)[0] ?? null;
 }
 
 // Decrypts every encrypted value in the file in a single parse pass.
@@ -72,45 +58,23 @@ export function decryptValue(
 // Use this instead of calling decryptValue in a loop — decryptValue re-parses
 // the whole file per call, which is O(n²) on large files.
 export function decryptAllValues(envFilePath: string): Record<string, string> {
-  let raw: string;
+  let keys: EnvKey[];
   try {
-    raw = readFileSync(envFilePath, "utf8");
+    keys = readEnvFile(envFilePath);
   } catch {
     return {};
   }
-
-  let privateKey = process.env.DOTENV_PRIVATE_KEY ?? null;
-  if (!privateKey) {
-    const keysFile = findKeysFile(envFilePath);
-    if (keysFile) {
-      try {
-        const keypairs = dotenvx.keypair(
-          envFilePath,
-          undefined,
-          keysFile,
-        ) as Record<string, string | null>;
-        for (const [name, value] of Object.entries(keypairs)) {
-          if (name.startsWith("DOTENV_PRIVATE_KEY") && value) {
-            privateKey = value;
-            break;
-          }
-        }
-      } catch {
-        // no usable keypair — parse below returns encrypted values as-is
-      }
-    }
-  }
-
-  return silenced(() => {
-    try {
-      return dotenvx.parse(raw, {
-        ...(privateKey ? { privateKey } : {}),
-        processEnv: {},
-      }) as Record<string, string>;
-    } catch {
-      return {};
-    }
-  });
+  const encrypted = keys.filter((k) => k.encrypted);
+  const decrypted = decryptLiterally(
+    encrypted.map((k) => k.value),
+    envFilePath,
+  );
+  const plainByEncrypted = new Map(
+    encrypted.map((k, i) => [k.value, decrypted[i] ?? k.value]),
+  );
+  return Object.fromEntries(
+    keys.map((k) => [k.key, plainByEncrypted.get(k.value) ?? k.value]),
+  );
 }
 
 // Encrypts every plain-text key in the file using dotenvx set().
@@ -251,29 +215,44 @@ function findKeysFile(envFilePath: string): string | null {
   return null;
 }
 
-// Scans the raw file to find which KEY name holds the given encrypted value.
-function findKeyForValue(
-  encryptedValue: string,
+function decryptLiterally(
+  encryptedValues: string[],
   envFilePath: string,
-): string | null {
-  let raw: string;
+): (string | null)[] {
+  const privateKey = findPrivateKeys(envFilePath);
+  if (!privateKey) return encryptedValues.map(() => null);
+
+  const singleQuotedSoNothingIsExpanded = encryptedValues
+    .map((value, i) =>
+      /^encrypted:[A-Za-z0-9+/=]+$/.test(value) ? `VALUE_${i}='${value}'` : "",
+    )
+    .join("\n");
+  const parsed = silenced(() =>
+    dotenvx.parse(singleQuotedSoNothingIsExpanded, {
+      privateKey,
+      processEnv: {},
+    }),
+  ) as Record<string, string>;
+
+  return encryptedValues.map((value, i) => {
+    const plain = parsed[`VALUE_${i}`];
+    return plain === undefined || plain === value ? null : plain;
+  });
+}
+
+function findPrivateKeys(envFilePath: string): string {
+  let fromKeypair: string[] = [];
   try {
-    raw = readFileSync(envFilePath, "utf8");
-  } catch {
-    return null;
-  }
-  for (const line of raw.split("\n")) {
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const keyName = line.slice(0, eqIdx).trim();
-    const rawVal = line.slice(eqIdx + 1).trim();
-    // strip surrounding double-quotes (dotenvx stores encrypted values quoted)
-    const unquoted =
-      rawVal.startsWith('"') && rawVal.endsWith('"')
-        ? rawVal.slice(1, -1)
-        : rawVal;
-    if (unquoted === encryptedValue || rawVal === encryptedValue)
-      return keyName;
-  }
-  return null;
+    const keypair = dotenvx.keypair(
+      envFilePath,
+      undefined,
+      findKeysFile(envFilePath) ?? undefined,
+    ) as Record<string, string | null>;
+    fromKeypair = Object.entries(keypair).flatMap(([name, value]) =>
+      name.startsWith("DOTENV_PRIVATE_KEY") && value ? [value] : [],
+    );
+  } catch {}
+  return [...fromKeypair, process.env.DOTENV_PRIVATE_KEY]
+    .filter(Boolean)
+    .join(",");
 }
