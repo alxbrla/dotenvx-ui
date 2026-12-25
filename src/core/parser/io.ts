@@ -14,7 +14,13 @@ import type { EnvKey } from "../types.js";
 import { isEncryptedValue, parseValue, serializeKeyValue } from "./values.js";
 
 type RawLine = { type: "raw"; text: string };
-type RawKey = { type: "key"; key: string; value: string; lines: string[] };
+type RawKey = {
+  type: "key";
+  prefix: string;
+  key: string;
+  value: string;
+  lines: string[];
+};
 type Entry = RawLine | RawKey;
 
 export function readEnvFile(filePath: string): EnvKey[] {
@@ -55,7 +61,7 @@ export function writeEnvFile(filePath: string, keys: EnvKey[]): void {
       );
       outLines.push(...keyLines);
     } else {
-      outLines.push(serializeKeyValue(entry.key, update.value));
+      outLines.push(entry.prefix + serializeKeyValue(entry.key, update.value));
     }
   }
 
@@ -131,12 +137,15 @@ function parse(content: string): Entry[] {
       continue;
     }
 
-    const key = line.slice(0, eqIdx).trim();
+    const name = line.slice(0, eqIdx).trim();
+    const prefix = name.match(/^export\s+/)?.[0] ?? "";
+    const key = name.slice(prefix.length);
     const rawValue = line.slice(eqIdx + 1);
     const { value, extraLines } = parseValue(rawValue, lines, i + 1);
 
     entries.push({
       type: "key",
+      prefix,
       key,
       value,
       lines: [...pendingComments, line, ...extraLines],
