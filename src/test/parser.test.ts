@@ -8,7 +8,6 @@ import {
   readEnvFile,
   removeKey,
   updateKey,
-  writeEnvFile,
 } from "../core/parser/index.js";
 
 function fixture(content: string): string {
@@ -134,8 +133,7 @@ test("round-trip: write back unchanged keys produces identical file", () => {
   const original = `# App config\nFOO=bar\nBAZ="hello world"\n\n# DB\nDB_URL=postgres://localhost\n`;
   const f = fixture(original);
   try {
-    const keys = readEnvFile(f);
-    writeEnvFile(f, keys);
+    for (const k of readEnvFile(f)) updateKey(f, k.key, k.value);
     assert.equal(read(f), original);
   } finally {
     cleanup(f);
@@ -146,7 +144,7 @@ test("round-trip: preserves blank lines between keys", () => {
   const original = `A=1\n\nB=2\n\nC=3\n`;
   const f = fixture(original);
   try {
-    writeEnvFile(f, readEnvFile(f));
+    for (const k of readEnvFile(f)) updateKey(f, k.key, k.value);
     assert.equal(read(f), original);
   } finally {
     cleanup(f);
@@ -157,7 +155,7 @@ test("round-trip: preserves comments above keys", () => {
   const original = `# first\nA=1\n# second\nB=2\n`;
   const f = fixture(original);
   try {
-    writeEnvFile(f, readEnvFile(f));
+    for (const k of readEnvFile(f)) updateKey(f, k.key, k.value);
     assert.equal(read(f), original);
   } finally {
     cleanup(f);

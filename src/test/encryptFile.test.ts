@@ -31,7 +31,7 @@ test("encryptFile reports an invalid public key", () => {
 
 test("encryptFile refuses a key name dotenvx cannot encrypt in place", () => {
   writeFileSync(file, "FOO=bar\nMY KEY=secret\n");
-  assertRefusedAndUnchanged(/Invalid key name "MY KEY"/);
+  assertRefusedAndUnchanged(/Cannot encrypt line 2: invalid key name/);
 });
 
 test("a decrypted environment file can be encrypted again", () => {
@@ -55,7 +55,9 @@ test("encryptFile accepts an empty value followed by a comment", () => {
   assert.equal(decryptAllValues(file).FOO, "bar");
 });
 
-test("encryptFile refuses a value it cannot replace", () => {
+test("encryptFile encrypts a value in backticks", () => {
   writeFileSync(file, "FOO=bar\nTICKS=`secret value`\n");
-  assertRefusedAndUnchanged(/Could not encrypt TICKS/);
+  encryptFile(file);
+  assert.equal(readFileSync(file, "utf8").includes("secret value"), false);
+  assert.equal(decryptAllValues(file).TICKS, "secret value");
 });

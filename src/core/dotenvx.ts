@@ -8,7 +8,15 @@ const dotenvx: any = createRequire(import.meta.url)("@dotenvx/dotenvx");
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isEncryptedValue, readEnvFile, updateKey } from "./parser/index.js";
+import {
+  assertValidKeyName,
+  assignmentsIgnoredByDotenvx,
+  changeContent,
+  isEncryptedValue,
+  parseContent,
+  readEnvFile,
+  replaceValue,
+} from "./parser/index.js";
 import type { EnvFile, EnvKey } from "./types.js";
 
 export { isEncryptedValue };
@@ -89,20 +97,18 @@ function isDotenvxInternalKey(key: string): boolean {
 // dotenvx generates a keypair automatically on first encrypt and writes
 // the private key to .env.keys next to the file.
 export function encryptFile(envFilePath: string): void {
-  const plainKeys = keysToEncrypt(envFilePath);
-  for (const k of plainKeys) assertValidKeyName(k.key);
-
-  const original = readFileSync(envFilePath, "utf8");
-  try {
-    for (const k of plainKeys) setEncrypted(envFilePath, k.key, k.value);
-    const stillPlain = keysToEncrypt(envFilePath).find((k) => k.value !== "");
-    if (stillPlain) throw new Error(`Could not encrypt ${stillPlain.key}`);
-  } catch (err) {
-    if (readFileSync(envFilePath, "utf8") !== original) {
-      writeFileSync(envFilePath, original);
-    }
-    throw err;
+  const [ignoredLine] = assignmentsIgnoredByDotenvx(
+    readFileSync(envFilePath, "utf8"),
+  );
+  if (ignoredLine !== undefined) {
+    throw new Error(`Cannot encrypt line ${ignoredLine}: invalid key name`);
   }
+  encryptInPlace(
+    envFilePath,
+    readEnvFile(envFilePath).filter(
+      (k) => !k.encrypted && !isDotenvxInternalKey(k.key),
+    ),
+  );
 }
 
 // Encrypts a single key value in the file.
@@ -115,35 +121,71 @@ export function encryptKey(
   if (!hasExistingKeypair(envFilePath)) {
     throw new Error(`No public key found to encrypt ${keyName}`);
   }
-  setEncrypted(envFilePath, keyName, plainValue);
+  encryptInPlace(envFilePath, [{ key: keyName, value: plainValue }]);
 }
 
 // Decrypts every encrypted key in the file back to plain text.
 export function decryptFile(envFilePath: string): void {
-  const keys = readEnvFile(envFilePath);
   const decrypted = decryptAllValues(envFilePath);
-  for (const k of keys) {
-    if (isEncryptedValue(k.value)) {
-      const plain = decrypted[k.key];
-      if (plain !== undefined && !isEncryptedValue(plain))
-        updateKey(envFilePath, k.key, plain);
-    }
-  }
+  changeContent(envFilePath, (content) =>
+    parseContent(content).reduce((result, entry, i) => {
+      const plain = decrypted[entry.key];
+      return isEncryptedValue(entry.value) &&
+        plain !== undefined &&
+        !isEncryptedValue(plain)
+        ? replaceValue(result, i, plain, plain)
+        : result;
+    }, content),
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-function keysToEncrypt(envFilePath: string): EnvKey[] {
-  return readEnvFile(envFilePath).filter(
-    (k) => !k.encrypted && !isDotenvxInternalKey(k.key),
-  );
+type PlainKey = Pick<EnvKey, "key" | "value">;
+
+function encryptInPlace(envFilePath: string, plainKeys: PlainKey[]): void {
+  const original = readFileSync(envFilePath);
+  const before = decryptAllValues(envFilePath);
+  try {
+    for (const { key, value } of plainKeys) {
+      setEncrypted(envFilePath, key, value);
+    }
+    assertEncrypted(envFilePath, plainKeys, before);
+  } catch (err) {
+    if (!readFileSync(envFilePath).equals(original)) {
+      writeFileSync(envFilePath, original);
+    }
+    throw err;
+  }
 }
 
-function assertValidKeyName(keyName: string): void {
-  if (!/^[\w.-]+$/.test(keyName)) {
-    throw new Error(`Invalid key name "${keyName}"`);
+function assertEncrypted(
+  envFilePath: string,
+  plainKeys: PlainKey[],
+  before: Record<string, string>,
+): void {
+  const stillPlain = readEnvFile(envFilePath).find(
+    (k) =>
+      !k.encrypted &&
+      k.value !== "" &&
+      plainKeys.some(({ key }) => key === k.key),
+  );
+  if (stillPlain) throw new Error(`Could not encrypt ${stillPlain.key}`);
+
+  const after = decryptAllValues(envFilePath);
+  const newValues = Object.fromEntries(plainKeys.map((k) => [k.key, k.value]));
+  for (const [key, value] of Object.entries({ ...before, ...newValues })) {
+    const actual = after[key];
+    const isEncryptedWithoutPrivateKey =
+      key in newValues &&
+      actual !== undefined &&
+      isEncryptedValue(actual) &&
+      actual !== before[key];
+    if (actual !== value && !isEncryptedWithoutPrivateKey) {
+      throw new Error(`Could not encrypt without changing ${key}`);
+    }
   }
 }
 

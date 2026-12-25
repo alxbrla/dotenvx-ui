@@ -1,8 +1,14 @@
 export {
+  assignmentsIgnoredByDotenvx,
+  parseContent,
+  replaceValue,
+} from "./content.js";
+export {
   addKey,
+  assertValidKeyName,
+  changeContent,
   readEnvFile,
   removeKey,
   updateKey,
-  writeEnvFile,
 } from "./io.js";
-export { isEncryptedValue, parseValue, serializeKeyValue } from "./values.js";
+export { isEncryptedValue } from "./values.js";
