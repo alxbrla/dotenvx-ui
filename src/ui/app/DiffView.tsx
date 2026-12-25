@@ -34,6 +34,19 @@ async function resolveValues(file: EnvFile): Promise<Map<string, string>> {
   return plain;
 }
 
+function resolveUnlessCancelled(
+  file: EnvFile,
+  onResolved: (values: Map<string, string>) => void,
+): () => void {
+  let cancelled = false;
+  resolveValues(file).then((values) => {
+    if (!cancelled) onResolved(values);
+  });
+  return () => {
+    cancelled = true;
+  };
+}
+
 export function DiffView({ file, files, onClose }: Props) {
   const others = files.filter((f) => f.path !== file.path);
   const [targetPath, setTargetPath] = useState(others[0]?.path ?? "");
@@ -48,7 +61,7 @@ export function DiffView({ file, files, onClose }: Props) {
 
   useEffect(() => {
     setLeftValues(null);
-    resolveValues(file).then(setLeftValues);
+    return resolveUnlessCancelled(file, setLeftValues);
   }, [file.path, file]);
 
   useEffect(() => {
@@ -57,7 +70,7 @@ export function DiffView({ file, files, onClose }: Props) {
       return;
     }
     setRightValues(null);
-    resolveValues(target).then(setRightValues);
+    return resolveUnlessCancelled(target, setRightValues);
   }, [target]);
 
   const leftKeys = new Map(file.keys.map((k) => [k.key, k]));

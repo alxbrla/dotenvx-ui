@@ -1,5 +1,5 @@
 import { Check, Copy, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "./api.js";
 import type { EnvFile, EnvKey } from "./types.js";
 
@@ -27,15 +27,6 @@ export function KeyTable({ file, onRefresh, onDiff }: Props) {
   const [decrypting, setDecrypting] = useState(false);
   const [flash, setFlash] = useState<Flash>(null);
   const [copied, setCopied] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAllRevealed(false);
-    setRevealedKeys(new Set());
-    setRevealedValues({});
-    setEditing(null);
-    setAdding(null);
-    setDeleting(null);
-  }, []);
 
   const showFlash = (msg: string, isError = false) => {
     setFlash({ msg, isError });

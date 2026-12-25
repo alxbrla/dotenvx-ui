@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -168,5 +175,27 @@ test("scan: returns EnvFile array with correct metadata", () => {
     assert.equal(local.encrypted, true);
   } finally {
     cleanup(dir);
+  }
+});
+
+test("scan: lists symlinks to env files of the project only", () => {
+  const base = realpathSync(fixture());
+  try {
+    const project = join(base, "project");
+    mkdirSync(join(project, ".git"), { recursive: true });
+    writeFileSync(join(project, ".env"), "FOO=bar");
+    writeFileSync(join(project, ".env.keys"), "DOTENV_PRIVATE_KEY=abc");
+    writeFileSync(join(base, ".env"), "FOO=outside");
+    symlinkSync(".env", join(project, ".env.inside"));
+    symlinkSync("../.env", join(project, ".env.outside"));
+    symlinkSync(".env.keys", join(project, ".env.private"));
+    assert.deepEqual(
+      scan(project)
+        .map((f) => f.relativePath)
+        .sort(),
+      [".env", ".env.inside"],
+    );
+  } finally {
+    cleanup(base);
   }
 });

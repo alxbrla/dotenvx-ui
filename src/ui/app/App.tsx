@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
-import { DiffView } from "./DiffView.js";
 import { FileList } from "./FileList.js";
-import { KeyTable } from "./KeyTable.js";
+import { FileView, type View } from "./FileView.js";
 import type { EnvFile } from "./types.js";
-
-type View = "main" | "diff";
 
 export function App() {
   const [files, setFiles] = useState<EnvFile[]>([]);
@@ -79,18 +76,13 @@ export function App() {
           }}
         />
         <main className="flex-1 overflow-hidden flex flex-col">
-          {view === "diff" && selectedFile ? (
-            <DiffView
+          {selectedFile ? (
+            <FileView
               file={selectedFile}
               files={files}
-              onClose={() => setView("main")}
-            />
-          ) : selectedFile ? (
-            <KeyTable
-              file={selectedFile}
-              files={files}
+              view={view}
               onRefresh={refresh}
-              onDiff={() => setView("diff")}
+              onViewChange={setView}
             />
           ) : (
             <div className="flex-1 flex items-center justify-center text-[#52525C] text-[13px]">
