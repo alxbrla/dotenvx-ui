@@ -140,11 +140,24 @@ export function encryptKey(
   keyName: string,
   plainValue: string,
 ): void {
-  dotenvx.set(keyName, plainValue, {
-    path: envFilePath,
-    encrypt: true,
-    logLevel: "error",
-  });
+  setEncrypted(envFilePath, keyName, plainValue);
+}
+
+export function encryptKeyOrThrow(
+  envFilePath: string,
+  keyName: string,
+  plainValue: string,
+): void {
+  if (!/^[\w.-]+$/.test(keyName)) {
+    throw new Error("Invalid key name");
+  }
+  if (!hasExistingKeypair(envFilePath)) {
+    throw new Error(`No public key found to encrypt ${keyName}`);
+  }
+  const error = setEncrypted(envFilePath, keyName, plainValue);
+  if (error) {
+    throw new Error(`Could not encrypt ${keyName}: ${error.message}`);
+  }
 }
 
 // Decrypts every encrypted key in the file back to plain text.
@@ -163,6 +176,30 @@ export function decryptFile(envFilePath: string): void {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+function setEncrypted(
+  envFilePath: string,
+  keyName: string,
+  plainValue: string,
+): Error | undefined {
+  const { processedEnvs } = dotenvx.set(keyName, plainValue, {
+    path: envFilePath,
+    encrypt: true,
+    logLevel: "error",
+  }) as { processedEnvs: Array<{ error?: Error }> };
+  return processedEnvs.find((env) => env.error)?.error;
+}
+
+function hasExistingKeypair(envFilePath: string): boolean {
+  const noArmor = true;
+  const keypair = dotenvx.keypair(
+    envFilePath,
+    undefined,
+    undefined,
+    noArmor,
+  ) as Record<string, string | null>;
+  return Object.values(keypair).some(Boolean);
+}
 
 // Suppress dotenvx's unconditional stderr/stdout diagnostic output (e.g.
 // ☠ [MISSING_PRIVATE_KEY]) for the duration of fn, then restore streams.

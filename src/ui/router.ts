@@ -4,20 +4,22 @@ import {
   decryptValue,
   isEncryptedValue,
 } from "../core/dotenvx.js";
-import {
-  addKey,
-  readEnvFile,
-  removeKey,
-  updateKey,
-} from "../core/parser/index.js";
-import { scan } from "../core/scanner.js";
+import { readEnvFile, removeKey } from "../core/parser/index.js";
+import { saveKey } from "../core/saveKey.js";
+import { detectRoot, resolvesToProjectEnvFile, scan } from "../core/scanner.js";
 import type { EnvFile } from "../core/types.js";
 
 export function createRouter(cwd: string): Router {
   const router = Router();
 
+  const root = detectRoot(cwd);
+  const isProjectEnvFile = (path: string) =>
+    resolvesToProjectEnvFile(root, path);
+
   const scanWithKeys = (): EnvFile[] =>
-    scan(cwd).map((f) => ({ ...f, keys: readEnvFile(f.path) }));
+    scan(cwd)
+      .filter((f) => isProjectEnvFile(f.path))
+      .map((f) => ({ ...f, keys: readEnvFile(f.path) }));
 
   let files: EnvFile[] = scanWithKeys();
   const decryptCache = new Map<string, Record<string, string>>();
@@ -26,7 +28,8 @@ export function createRouter(cwd: string): Router {
     files = scanWithKeys();
     decryptCache.clear();
   };
-  const findFile = (path: string) => files.find((f) => f.path === path);
+  const findFile = (path: string) =>
+    files.find((f) => f.path === path && isProjectEnvFile(f.path));
 
   router.get("/api/files", (_req, res) => {
     res.json(files);
@@ -52,12 +55,12 @@ export function createRouter(cwd: string): Router {
       res.status(400).json({ error: "path and key are required" });
       return;
     }
+    if (!findFile(path)) {
+      res.status(404).json({ error: "File not found" });
+      return;
+    }
     try {
-      if (isNew) {
-        addKey(path, key, value ?? "");
-      } else {
-        updateKey(path, key, value ?? "");
-      }
+      saveKey(path, key, value ?? "", isNew ?? false);
       refresh();
       res.json({ ok: true });
     } catch (err) {
@@ -69,6 +72,10 @@ export function createRouter(cwd: string): Router {
     const { path, key } = req.body as { path: string; key: string };
     if (!path || !key) {
       res.status(400).json({ error: "path and key are required" });
+      return;
+    }
+    if (!findFile(path)) {
+      res.status(404).json({ error: "File not found" });
       return;
     }
     try {

@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { EnvFile } from "./types.js";
 
 const SKIP_DIRS = new Set([
@@ -58,6 +58,23 @@ export function scanForEnvFiles(root: string): string[] {
 function isEnvFile(name: string): boolean {
   if (name === ".env.keys") return false;
   return name === ".env" || name.startsWith(".env.");
+}
+
+export function resolvesToProjectEnvFile(
+  root: string,
+  filePath: string,
+): boolean {
+  try {
+    const target = realpathSync(filePath);
+    const fromRoot = relative(realpathSync(root), target);
+    const isInsideRoot =
+      fromRoot !== ".." &&
+      !fromRoot.startsWith(`..${sep}`) &&
+      !isAbsolute(fromRoot);
+    return isInsideRoot && isEnvFile(basename(target));
+  } catch {
+    return false;
+  }
 }
 
 export function parseEnvironmentFromFilename(filename: string): string {

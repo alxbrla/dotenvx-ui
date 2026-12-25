@@ -70,13 +70,16 @@ export function KeyTable({ file, onRefresh, onDiff }: Props) {
     }
   };
 
+  const hideValue = (key: string) =>
+    setRevealedKeys((s) => {
+      const n = new Set(s);
+      n.delete(key);
+      return n;
+    });
+
   const handleRevealEncrypted = async (k: EnvKey) => {
     if (revealedKeys.has(k.key)) {
-      setRevealedKeys((s) => {
-        const n = new Set(s);
-        n.delete(k.key);
-        return n;
-      });
+      hideValue(k.key);
       return;
     }
     try {
@@ -93,6 +96,7 @@ export function KeyTable({ file, onRefresh, onDiff }: Props) {
     setBusy(true);
     try {
       await api.putKey(file.path, editing.key, editing.value, false);
+      hideValue(editing.key);
       await onRefresh();
       setEditing(null);
       showFlash("Saved");
@@ -122,6 +126,7 @@ export function KeyTable({ file, onRefresh, onDiff }: Props) {
     setBusy(true);
     try {
       await api.deleteKey(file.path, key);
+      hideValue(key);
       await onRefresh();
       setDeleting(null);
       showFlash("Deleted");
