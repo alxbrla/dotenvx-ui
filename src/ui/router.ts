@@ -4,12 +4,8 @@ import {
   decryptValue,
   isEncryptedValue,
 } from "../core/dotenvx.js";
-import {
-  addKey,
-  readEnvFile,
-  removeKey,
-  updateKey,
-} from "../core/parser/index.js";
+import { readEnvFile, removeKey } from "../core/parser/index.js";
+import { saveKey } from "../core/saveKey.js";
 import { scan } from "../core/scanner.js";
 import type { EnvFile } from "../core/types.js";
 
@@ -53,11 +49,7 @@ export function createRouter(cwd: string): Router {
       return;
     }
     try {
-      if (isNew) {
-        addKey(path, key, value ?? "");
-      } else {
-        updateKey(path, key, value ?? "");
-      }
+      saveKey(path, key, value ?? "", isNew ?? false);
       refresh();
       res.json({ ok: true });
     } catch (err) {
