@@ -148,3 +148,25 @@ test("editing and adding keep encrypted values readable", async () => {
     assert.equal(decryptAllValues(file)[key], value);
   }
 });
+
+for (const [name, lockOut] of Object.entries({
+  "without a private key": () => rmSync(join(dir, ".env.keys")),
+  "with a private key for only some values": () => {
+    const foreign = readEnvFile(file).find((k) => k.key === "SECRET")!.value;
+    rmSync(join(dir, ".env.keys"));
+    writeEncryptedFile();
+    writeFileSync(file, `${readFileSync(file, "utf8")}FOREIGN=${foreign}\n`);
+  },
+})) {
+  test(`decrypting a file ${name} shows an error`, async () => {
+    writeEncryptedFile();
+    lockOut();
+    const before = readFileSync(file, "utf8");
+    open();
+    await press("\t", "e", "y");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(readFileSync(file, "utf8"), before);
+    assert.match(screen, /Error: No private key can decrypt/);
+    assert.doesNotMatch(screen, /Decrypted/);
+  });
+}

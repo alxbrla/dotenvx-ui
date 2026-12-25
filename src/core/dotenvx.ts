@@ -126,17 +126,21 @@ export function encryptKey(
 
 // Decrypts every encrypted key in the file back to plain text.
 export function decryptFile(envFilePath: string): void {
-  const decrypted = decryptAllValues(envFilePath);
-  changeContent(envFilePath, (content) =>
-    parseContent(content).reduce((result, entry, i) => {
-      const plain = decrypted[entry.key];
-      return isEncryptedValue(entry.value) &&
-        plain !== undefined &&
-        !isEncryptedValue(plain)
-        ? replaceValue(result, i, plain, plain)
-        : result;
-    }, content),
-  );
+  changeContent(envFilePath, (content) => {
+    const entries = parseContent(content);
+    const decrypted = decryptLiterally(
+      entries.map((e) => e.value),
+      envFilePath,
+    );
+    return entries.reduce((result, { key, value }, i) => {
+      if (!isEncryptedValue(value)) return result;
+      const plain = decrypted[i];
+      if (typeof plain !== "string") {
+        throw new Error(`No private key can decrypt ${key}`);
+      }
+      return replaceValue(result, i, plain, plain);
+    }, content);
+  });
 }
 
 // ---------------------------------------------------------------------------
